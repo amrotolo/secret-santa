@@ -2,8 +2,8 @@
  *
  * - The organizer adds people and draws names. Nobody, including the organizer,
  *   is shown who has whom.
- * - Each person opens the site, picks their name and enters their PIN to see
- *   who they're buying for and that person's wish list.
+ * - Each person opens the site, picks their name, confirms it's really them and
+ *   sees who they're buying for and that person's wish list.
  * - Runs in "live" mode against Supabase, or in "demo" mode where everything
  *   is saved in this browser only. The mode comes from /api/config.
  */
@@ -19,8 +19,7 @@
     set(key, value) { try { area.setItem(key, JSON.stringify(value)); } catch (e) { /* storage unavailable */ } },
     del(key) { try { area.removeItem(key); } catch (e) { /* storage unavailable */ } }
   });
-  const LS = store(window.localStorage);      // survives closing the tab
-  const SS = store(window.sessionStorage);    // cleared when the tab closes; used for the PIN
+  const LS = store(window.localStorage);
 
   // Builds a DOM element. Text always goes in as text nodes, never as HTML.
   function h(tag, props, ...kids) {
@@ -99,7 +98,7 @@
   // ---------- data stores ----------
   // Both stores expose the same async methods, so the screens don't care which is in use.
   // Calls that need permission return a status: 'ok', 'bad', 'locked', 'unset', 'invalid',
-  // 'full', 'drawn' or 'impossible' (login and adminGet return { status, ... }).
+  // 'full', 'drawn' or 'impossible' (open and adminGet return { status, ... }).
 
   function liveStore(cfg) {
     const base = cfg.supabaseUrl.replace(/\/$/, '') + '/rest/v1/rpc/';
@@ -108,23 +107,21 @@
       .then((r) => { if (!r.ok) throw new Error(fn + ' failed: ' + r.status); return r.json(); });
     return {
       getState: () => rpc('ss_get_state'),
-      pinSet: (person, pin) => rpc('ss_pin_set', { p_person: person, p_pin: pin }),
-      login: (person, pin) => rpc('ss_login', { p_person: person, p_pin: pin }),
-      meSave: (person, pin, note, ready) => rpc('ss_me_save', { p_person: person, p_pin: pin, p_note: note, p_ready: ready }),
-      wishSave: (person, pin, wish) => rpc('ss_wish_save', { p_person: person, p_pin: pin, p_wish: wish }),
-      wishDelete: (person, pin, id) => rpc('ss_wish_delete', { p_person: person, p_pin: pin, p_id: id }),
+      open: (person) => rpc('ss_open', { p_person: person }),
+      meSave: (person, note, ready) => rpc('ss_me_save', { p_person: person, p_note: note, p_ready: ready }),
+      wishSave: (person, wish) => rpc('ss_wish_save', { p_person: person, p_wish: wish }),
+      wishDelete: (person, id) => rpc('ss_wish_delete', { p_person: person, p_id: id }),
       adminInit: (pass) => rpc('ss_admin_init', { p_pass: pass }),
       adminGet: (pass) => rpc('ss_admin_get', { p_pass: pass }),
       adminSave: (pass, cfg2) => rpc('ss_admin_save', { p_pass: pass, p_cfg: cfg2 }),
       adminDraw: (pass) => rpc('ss_admin_draw', { p_pass: pass }),
-      adminResetDraw: (pass) => rpc('ss_admin_reset_draw', { p_pass: pass }),
-      adminResetPin: (pass, person) => rpc('ss_admin_reset_pin', { p_pass: pass, p_person: person })
+      adminResetDraw: (pass) => rpc('ss_admin_reset_draw', { p_pass: pass })
     };
   }
 
-  const DEMO_KEY = 'ss-demo-v1';
+  const DEMO_KEY = 'ss-demo-v2';
   function demoSeed() {
-    const person = (id, name, exclude, note) => ({ id, name, pin: null, gives_to: null, exclude, wish_note: note, ready: false });
+    const person = (id, name, exclude, note) => ({ id, name, gives_to: null, exclude, wish_note: note, ready: false });
     const people = [
       person('alex', 'Alex', ['sam'], 'I like cooking and anything for the kitchen. No candles, please.'),
       person('sam', 'Sam', ['alex'], 'Cozy things, tea, and puzzles.'),
@@ -149,10 +146,9 @@
   function demoStore() {
     const load = () => LS.get(DEMO_KEY, null) || demoSeed();
     const save = (d) => LS.set(DEMO_KEY, d);
-    const who = (d, id, pin) => {
+    const who = (d, id) => {
       const p = d.people.find((x) => x.id === id);
-      if (!p || !p.pin) return [null, 'unset'];
-      return p.pin === pin ? [p, 'ok'] : [null, 'bad'];
+      return p ? [p, 'ok'] : [null, 'bad'];
     };
     const wishesOf = (d, id) => d.wishes.filter((w) => w.person_id === id).map((w) => ({ id: w.id, title: w.title, url: w.url, note: w.note }));
     const api = {
@@ -160,17 +156,11 @@
         const d = load(); save(d);   // save so the seeded draw stays the same between visits
         return {
           settings: { title: d.settings.title, budget: d.settings.budget, exchange_date: d.settings.exchange_date, details: d.settings.details, has_admin: true, drawn: d.settings.drawn },
-          people: d.people.map((p) => ({ id: p.id, name: p.name, has_pin: !!p.pin, ready: p.ready }))
+          people: d.people.map((p) => ({ id: p.id, name: p.name, ready: p.ready }))
         };
       },
-      pinSet(id, pin) {
-        if (!/^[0-9]{4,8}$/.test(pin)) return 'invalid';
-        const d = load(); const p = d.people.find((x) => x.id === id);
-        if (!p || p.pin) return 'bad';
-        p.pin = pin; save(d); return 'ok';
-      },
-      login(id, pin) {
-        const d = load(); const [me, status] = who(d, id, pin);
+      open(id) {
+        const d = load(); const [me, status] = who(d, id);
         if (status !== 'ok') return { status };
         const to = d.people.find((x) => x.id === me.gives_to);
         return {
@@ -179,13 +169,13 @@
           match: to ? { id: to.id, name: to.name, wish_note: to.wish_note, wishes: wishesOf(d, to.id) } : null
         };
       },
-      meSave(id, pin, note, ready) {
-        const d = load(); const [me, status] = who(d, id, pin);
+      meSave(id, note, ready) {
+        const d = load(); const [me, status] = who(d, id);
         if (status !== 'ok') return status;
         me.wish_note = (note || '').trim() || null; me.ready = !!ready; save(d); return 'ok';
       },
-      wishSave(id, pin, wish) {
-        const d = load(); const [me, status] = who(d, id, pin);
+      wishSave(id, wish) {
+        const d = load(); const [me, status] = who(d, id);
         if (status !== 'ok') return status;
         const existing = d.wishes.find((w) => w.id === wish.id);
         if (existing && existing.person_id !== me.id) return 'bad';
@@ -193,8 +183,8 @@
         if (existing) Object.assign(existing, wish); else d.wishes.push(Object.assign({ person_id: me.id }, wish));
         save(d); return 'ok';
       },
-      wishDelete(id, pin, wishId) {
-        const d = load(); const [me, status] = who(d, id, pin);
+      wishDelete(id, wishId) {
+        const d = load(); const [me, status] = who(d, id);
         if (status !== 'ok') return status;
         d.wishes = d.wishes.filter((w) => !(w.id === wishId && w.person_id === me.id)); save(d); return 'ok';
       },
@@ -214,7 +204,7 @@
         if (cfg.new_pass) d.settings.admin = cfg.new_pass;
         const ids = cfg.people.map((p) => p.id);
         d.people = cfg.people.map((p) => {
-          const old = d.people.find((o) => o.id === p.id) || { pin: null, gives_to: null, wish_note: null, ready: false, exclude: [] };
+          const old = d.people.find((o) => o.id === p.id) || { gives_to: null, wish_note: null, ready: false, exclude: [] };
           const exclude = d.settings.drawn ? old.exclude : (p.exclude || []).filter((e) => e !== p.id && ids.includes(e));
           return Object.assign({}, old, { id: p.id, name: p.name, exclude });
         });
@@ -236,12 +226,6 @@
         if (pass !== d.settings.admin) return 'bad';
         d.people.forEach((p) => { p.gives_to = null; p.ready = false; });
         d.settings.drawn = false; save(d); return 'ok';
-      },
-      adminResetPin(pass, id) {
-        const d = load();
-        if (pass !== d.settings.admin) return 'bad';
-        const p = d.people.find((x) => x.id === id); if (p) p.pin = null;
-        save(d); return 'ok';
       }
     };
     // Make every method async so it matches the live store.
@@ -258,8 +242,7 @@
     store: null,
     data: null,              // what everyone may see: event details and the people taking part
     viewer: LS.get('ss-viewer', null),   // the person id chosen on this device
-    pin: SS.get('ss-pin', null),         // kept only until the tab closes
-    mine: null,              // after the PIN checks out: { me, match }
+    mine: null,              // this person's page: { me, match }
     revealed: false,         // the match stays covered until the viewer taps to reveal
     screen: 'entry',         // 'entry' | 'home' | 'settings'
     adminPass: null,         // kept in memory only
@@ -276,16 +259,16 @@
     document.title = S.data.settings.title;
     if (S.viewer && !person(S.viewer)) signOut();
   }
-  // Re-reads this person's own details and match using their PIN.
+  // Re-reads this person's own details and match.
   async function reloadMine() {
-    if (!S.viewer || !S.pin) { S.mine = null; return false; }
-    const r = await S.store.login(S.viewer, S.pin);
-    if (r.status !== 'ok') { S.mine = null; S.pin = null; SS.del('ss-pin'); return false; }
+    if (!S.viewer) { S.mine = null; return false; }
+    const r = await S.store.open(S.viewer);
+    if (r.status !== 'ok') { S.mine = null; return false; }
     S.mine = r; return true;
   }
   function signOut() {
-    S.viewer = null; S.pin = null; S.mine = null; S.revealed = false;
-    LS.del('ss-viewer'); SS.del('ss-pin');
+    S.viewer = null; S.mine = null; S.revealed = false;
+    LS.del('ss-viewer');
   }
 
   let toastTimer = null;
@@ -308,7 +291,7 @@
   async function guard(promise) {
     try { return await promise; } catch (e) { toast("Couldn't reach the server. Check your connection and try again."); return null; }
   }
-  // Runs a change that needs the viewer's PIN, then redraws the screen.
+  // Runs a change to the viewer's own page, then redraws the screen.
   async function act(promise) {
     const r = await guard(promise);
     if (r === null) return false;
@@ -329,51 +312,26 @@
     if (first) first.focus();
   }
 
+  // The only gate: a clear reminder to open your own name and nobody else's.
   function confirmIdentity(id) {
     const p = person(id);
+    const open = async () => {
+      const r = await guard(S.store.open(id));
+      if (r === null) return;
+      if (r.status !== 'ok') { fail(r.status); return; }
+      S.viewer = id; S.mine = r; S.revealed = false;
+      LS.set('ss-viewer', id);
+      closeModal(); await refresh(); S.screen = 'home'; render();
+    };
     openModal('Confirm who you are',
       h('div', { class: 'row' },
         h('span', { class: 'avatar big ' + colorOf(id) }, p.name.charAt(0).toUpperCase()),
         h('h2', null, 'Are you ' + p.name + '?')),
       h('p', null, "You'll see who " + p.name + ' is buying a gift for.'),
-      h('p', null, "If you're not " + p.name + ', please go back. Peeking would spoil the surprise for someone else.'),
-      h('button', { class: 'btn primary big', type: 'button', onclick: () => pinDialog(id) }, "Yes, I'm " + p.name),
+      h('div', { class: 'notice warn' }, icon('alert'),
+        h('span', null, "If you're not " + p.name + ', please go back. Opening this would spoil the surprise for someone else.')),
+      h('button', { class: 'btn primary big', type: 'button', onclick: open }, "Yes, I'm " + p.name),
       h('button', { class: 'btn big', type: 'button', onclick: closeModal }, 'No, go back'));
-  }
-
-  // Asks for the person's PIN (or lets them create one), then opens their page.
-  function pinDialog(id) {
-    const me = person(id);
-    const creating = !me.has_pin;
-    const input = h('input', { id: 'pin', type: 'password', inputmode: 'numeric', maxlength: '8', autocomplete: 'off', placeholder: '4 to 8 digits' });
-    const err = h('div', { class: 'error', role: 'alert' });
-    const submit = async () => {
-      const pin = input.value.trim();
-      if (!/^[0-9]{4,8}$/.test(pin)) { err.textContent = 'Use 4 to 8 digits.'; return; }
-      if (creating) {
-        const made = await guard(S.store.pinSet(id, pin));
-        if (made === null) return;
-        if (made !== 'ok') { err.textContent = STATUS_TEXT[made] || STATUS_TEXT.bad; return; }
-      }
-      const r = await guard(S.store.login(id, pin));
-      if (r === null) return;
-      if (r.status !== 'ok') { err.textContent = STATUS_TEXT[r.status] || STATUS_TEXT.bad; return; }
-      S.viewer = id; S.pin = pin; S.mine = r; S.revealed = false;
-      LS.set('ss-viewer', id); SS.set('ss-pin', pin);
-      closeModal(); await refresh(); S.screen = 'home'; render();
-    };
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
-    openModal('Enter your PIN',
-      h('h2', null, creating ? 'Create your PIN' : 'Enter your PIN'),
-      h('p', null, creating
-        ? "Pick a PIN so only you can see who you're buying for. You'll need it each time you come back."
-        : "Enter your PIN to see who you're buying for."),
-      h('div', { class: 'field' }, h('label', { for: 'pin' }, me.name + "'s PIN"), input),
-      S.demo && creating ? h('p', { class: 'small muted' }, 'This is a demo, so the PIN is only saved in this browser.') : null,
-      err,
-      h('button', { class: 'btn primary big', type: 'button', onclick: submit }, creating ? 'Save PIN and continue' : 'Continue'),
-      !creating ? h('p', { class: 'small muted' }, 'Forgot it? The organizer can reset it in Settings.') : null,
-      h('button', { class: 'btn big', type: 'button', onclick: closeModal }, 'Cancel'));
   }
 
   function adminDialog() {
@@ -416,7 +374,7 @@
       if (!t) { err.textContent = 'Give the wish a name.'; title.focus(); return; }
       const raw = link.value.trim(); const url = httpsOrNull(raw);
       if (raw && !url) { err.textContent = 'The link needs to start with https://'; link.focus(); return; }
-      const r = await guard(S.store.wishSave(S.viewer, S.pin, { id: w.id || newId('w'), title: t, url, note: note.value.trim() || null }));
+      const r = await guard(S.store.wishSave(S.viewer, { id: w.id || newId('w'), title: t, url, note: note.value.trim() || null }));
       if (r === null) return;
       if (r !== 'ok') { err.textContent = STATUS_TEXT[r] || STATUS_TEXT.invalid; return; }
       closeModal(); await reloadMine(); render();
@@ -455,7 +413,7 @@
           h('span', { class: 'avatar ' + colorOf(p.id) }, p.name.charAt(0).toUpperCase()), h('span', { class: 'grow' }, p.name), icon('chevron'))))
         : h('p', { class: 'empty' }, 'Nobody has been added yet. The organizer adds people in Settings.'),
       h('div', { class: 'entry-foot' },
-        h('div', { class: 'notice' }, icon('hidden'), h('span', null, "Only you can see who you're buying for. Not even the organizer is shown.")),
+        h('div', { class: 'notice' }, icon('hidden'), h('span', null, "Please open only your own name. Nobody is shown the full list of matches, not even the organizer.")),
         settingsLink()));
   }
 
@@ -483,7 +441,7 @@
           h('button', { class: 'btn sm', type: 'button', onclick: () => wishDialog(w) }, 'Edit'),
           h('button', { class: 'btn sm danger', type: 'button', onclick: (e) => {
             const b = e.currentTarget;
-            if (b.dataset.sure) { act(S.store.wishDelete(S.viewer, S.pin, w.id)); return; }
+            if (b.dataset.sure) { act(S.store.wishDelete(S.viewer, w.id)); return; }
             b.dataset.sure = '1'; b.textContent = 'Tap again to delete';
             setTimeout(() => { delete b.dataset.sure; b.textContent = 'Delete'; }, 3000);
           } }, 'Delete'),
@@ -516,7 +474,7 @@
           h('div', null, h('div', { class: 't' }, "I've got my gift"), h('div', { class: 'small muted' }, 'Lets everyone see how many are ready')),
           h('div', { class: 'row', style: 'gap:6px' }, h('span', { class: 'switch-label' }, ready ? 'Yes' : 'No'),
             h('button', { class: 'switch', type: 'button', role: 'switch', 'aria-checked': String(ready), 'aria-label': "I've got my gift",
-              onclick: () => act(S.store.meSave(S.viewer, S.pin, S.mine.me.wish_note, !ready)) }, h('span'))))),
+              onclick: () => act(S.store.meSave(S.viewer, S.mine.me.wish_note, !ready)) }, h('span'))))),
       h('div', { class: 'section-head' }, h('h2', null, match.name + "'s wish list")),
       match.wish_note ? h('div', { class: 'card' }, h('div', { class: 'label' }, 'A note from ' + match.name), h('div', null, match.wish_note)) : null,
       match.wishes.map((w) => wishCard(w, false)),
@@ -541,7 +499,7 @@
       h('div', { class: 'section-head' }, h('h2', null, 'Your wish list'), h('span', { class: 'small muted' }, 'Only your Secret Santa sees this')),
       h('div', { class: 'card' },
         h('div', { class: 'field' }, h('label', { for: 'my-note' }, 'A note for your Secret Santa'), note),
-        h('button', { class: 'btn', type: 'button', onclick: async () => { if (await act(S.store.meSave(S.viewer, S.pin, note.value, S.mine.me.ready))) toast('Note saved.'); } }, 'Save note')),
+        h('button', { class: 'btn', type: 'button', onclick: async () => { if (await act(S.store.meSave(S.viewer, note.value, S.mine.me.ready))) toast('Note saved.'); } }, 'Save note')),
       S.mine.me.wishes.map((w) => wishCard(w, true)),
       S.mine.me.wishes.length < 20 ? h('button', { class: 'btn dashed', type: 'button', onclick: () => wishDialog(null) }, icon('plus'), 'Add a wish') : null,
       h('div', { class: 'section-head' }, h('h2', null, "Who's in"),
@@ -641,7 +599,6 @@
     };
     add.addEventListener('keydown', (e) => { if (e.key === 'Enter') addPerson(); });
 
-    const withPins = S.data.people.filter((p) => p.has_pin);
     const newPass = h('input', { id: 's-pass', type: 'password', maxlength: '72', autocomplete: 'new-password', placeholder: 'Leave blank to keep the current one',
       oninput: (e) => { d.new_pass = e.target.value.length >= 4 ? e.target.value : null; } });
     const text = (id, label, key, placeholder, max) => h('div', { class: 'field' }, h('label', { for: id }, label),
@@ -684,13 +641,6 @@
         h('div', { class: 'row' }, h('div', { class: 'grow' }, add), h('button', { class: 'btn', type: 'button', onclick: addPerson }, 'Add')))) : null,
       h('div', { class: 'section-head' }, h('h2', null, 'Draw names')),
       drawCard,
-      withPins.length ? h('div', { class: 'card', style: 'gap:0;padding:4px 14px' }, withPins.map((p) => h('div', { class: 'setting-row' },
-        h('div', null, h('div', { class: 't' }, p.name + "'s PIN"), h('div', { class: 'small muted' }, 'Reset it if they forget it')),
-        h('button', { class: 'btn sm', type: 'button', onclick: async () => {
-          const r = await guard(S.store.adminResetPin(S.adminPass, p.id));
-          if (r === null) return; if (r !== 'ok') { fail(r); return; }
-          await refresh(); render(); toast(p.name + ' can now create a new PIN.');
-        } }, 'Reset PIN')))) : null,
       h('div', { class: 'card' }, h('div', { class: 'field' }, h('label', { for: 's-pass' }, 'New organizer passcode (at least 4 characters)'), newPass)),
       h('button', { class: 'btn primary big', type: 'button', onclick: async () => {
         if (await saveSettings()) { await reloadMine(); S.screen = S.mine ? 'home' : 'entry'; render(); toast('Settings saved.'); }

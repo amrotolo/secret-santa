@@ -2,7 +2,7 @@
 
 Draw names for a gift exchange, keep them secret, and let everyone share a wish list with the person buying for them.
 
-Nobody needs an account. You share one link, and each person sets a PIN.
+Nobody needs an account or a password. You share one link.
 
 **[Try the live demo](https://secret-santa-demo-leaningin.vercel.app)**. Changes you make there are saved only in your own browser.
 
@@ -19,7 +19,7 @@ This is the companion to my [Gift List](https://github.com/amrotolo/gift-list) a
 - **Up to 30 people** in one exchange.
 - **A secret draw.** The organizer draws names with one button and is never shown the matches.
 - **"Can't be matched with" rules.** Keep couples, or people who already exchange gifts, from drawing each other. Rules apply both ways.
-- **A PIN per person.** You pick your name, set a PIN, and only then see who you're buying for. The match stays covered until you tap to reveal it.
+- **No sign-in.** You pick your name and confirm it's really you. The match stays covered until you tap to reveal it, so nobody sees it over your shoulder.
 - **Wish lists.** Everyone can add wishes and a note. Only their Secret Santa sees them.
 - **"I've got my gift."** A switch that lets the group see how many people are ready, without saying who has whom.
 - **Event details.** The exchange date, budget and a short note are shown to everyone.
@@ -65,11 +65,11 @@ Click **Fork** at the top of this page. You now have your own copy under your Gi
 
 ### 5. Share the link
 
-Send the link to everyone. Each person picks their name, creates a PIN, and taps to reveal who they're buying for. They can add their own wishes at any time, before or after the draw.
+Send the link to everyone. Each person picks their name, confirms it, and taps to reveal who they're buying for. They can add their own wishes at any time, before or after the draw.
 
 ## Running it each year
 
-Open Settings, tap **Reset the draw**, update the date and the people, and draw again. Wish lists and PINs are kept for anyone who stays in the group.
+Open Settings, tap **Reset the draw**, update the date and the people, and draw again. Wish lists are kept for anyone who stays in the group.
 
 ## Demo mode
 
@@ -87,12 +87,15 @@ Then open `http://localhost:3000`. With no environment variables set, it runs in
 
 ## How the secret is kept, and its limits
 
-- **Matches never leave the database without the right PIN.** The list of who has whom is not sent to anyone's browser. A person's match is returned only after their own PIN checks out.
-- **The organizer isn't shown the matches.** The draw happens inside the database. Whoever owns the database could still look there directly, so the organizer has to be trusted not to.
-- **Claiming a name is on the honor system until a PIN exists.** The first person to pick a name sets its PIN. If someone claims the wrong name, the organizer can reset that PIN in Settings. For a group of strangers, ask everyone to set their PIN at the same time.
-- **Codes are protected.** PINs and the passcode are stored hashed, and five wrong tries locks that code for 15 minutes.
-- **Wish lists are private to your Secret Santa.** Nobody else can read them.
-- **No personal data is required.** The app stores first names, wishes and hashed PINs. It never asks for an email address or phone number.
+This app is built for people who trust each other, like a family or a group of friends. It keeps matches secret from honest mistakes and casual glances. It does not stop someone who decides to peek.
+
+- **Opening a name is on the honor system.** Anyone with the link can tap any name. Before a page opens, the app asks "Are you Alex?" and warns that opening someone else's page spoils a surprise. There is no PIN or password.
+- **Nobody is shown the full list of matches.** The draw happens inside the database, and a match is only ever sent one person at a time, when that person's page is opened. The organizer's settings never show who has whom.
+- **The organizer passcode is protected.** It is stored hashed, and five wrong tries locks it for 15 minutes. Only the organizer can add people, change the rules or redraw.
+- **Wish lists follow the same rule as matches.** A wish list is sent only to its owner's page and to their Secret Santa's page.
+- **No personal data is required.** The app stores first names and wishes. It never asks for an email address or phone number.
+
+If you need matches to be truly private from each other, this isn't the right tool: use one that sends each person a private link or asks them to sign in.
 
 ## How it's built
 

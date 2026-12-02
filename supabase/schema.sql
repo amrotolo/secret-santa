@@ -2,8 +2,8 @@
 -- Paste this whole file into the Supabase SQL editor and run it once.
 --
 -- How access works: the tables are locked (row level security on, no grants).
--- The browser can only call the ss_* functions below. Who gives to whom is
--- never sent to anyone except the giver, and only after their PIN checks out.
+-- The browser can only call the ss_* functions below. The full list of who gives
+-- to whom is never sent anywhere: a match is returned one person at a time.
 
 create extension if not exists pgcrypto with schema extensions;
 
@@ -21,7 +21,6 @@ insert into public.ss_settings (id) values (1) on conflict do nothing;
 create table if not exists public.ss_people (
   id text primary key check (id ~ '^[a-z0-9-]{1,40}$'),
   name text not null check (char_length(name) between 1 and 40),
-  pin_hash text,
   gives_to text,                          -- the secret: who this person buys for
   exclude text[] not null default '{}',   -- people this person must not be matched with
   wish_note text check (wish_note is null or char_length(wish_note) <= 500),
@@ -46,10 +45,16 @@ alter table public.ss_wishes enable row level security;
 alter table public.ss_attempts enable row level security;
 revoke all on public.ss_settings, public.ss_people, public.ss_wishes, public.ss_attempts from anon, authenticated;
 
+-- Clean-up for copies set up before PINs were removed. Safe to run on a new database.
+drop function if exists public.ss_login(text, text), public.ss_pin_set(text, text),
+  public.ss_me_save(text, text, text, boolean), public.ss_wish_save(text, text, jsonb),
+  public.ss_wish_delete(text, text, text), public.ss_admin_reset_pin(text, text), public.ss__person(text, text);
+alter table public.ss_people drop column if exists pin_hash;
+
 -- ---------- private helpers (not callable from the browser) ----------
 
--- Checks a passcode or PIN. Returns 'ok', 'bad', 'unset', or 'locked'
--- (5 wrong tries locks that passcode or PIN for 15 minutes).
+-- Checks the organizer passcode. Returns 'ok', 'bad', 'unset', or 'locked'
+-- (5 wrong tries locks it for 15 minutes).
 create or replace function public.ss__check(p_key text, p_secret text, p_hash text)
 returns text language plpgsql security definer set search_path = public, extensions as $$
 begin
@@ -71,11 +76,6 @@ returns text language sql security definer set search_path = public, extensions 
   select ss__check('admin', p_pass, (select admin_hash from ss_settings where id = 1));
 $$;
 
-create or replace function public.ss__person(p_person text, p_pin text)
-returns text language sql security definer set search_path = public, extensions as $$
-  select ss__check('pin:' || p_person, p_pin, (select pin_hash from ss_people where id = p_person));
-$$;
-
 create or replace function public.ss__wishes(p_person text)
 returns jsonb language sql security definer set search_path = public stable as $$
   select coalesce(jsonb_agg(jsonb_build_object('id', id, 'title', title, 'url', url, 'note', note) order by created_at), '[]'::jsonb)
@@ -91,28 +91,19 @@ returns jsonb language sql security definer set search_path = public stable as $
     'settings', (select jsonb_build_object('title', title, 'budget', budget, 'exchange_date', exchange_date,
                    'details', details, 'has_admin', admin_hash is not null, 'drawn', drawn_at is not null)
                  from ss_settings where id = 1),
-    'people', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'has_pin', pin_hash is not null,
-                 'ready', ready) order by sort, name) from ss_people), '[]'::jsonb));
+    'people', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'ready', ready) order by sort, name)
+                 from ss_people), '[]'::jsonb));
 $$;
 
--- A person creates their PIN (4 to 8 digits). Only works while they have none.
-create or replace function public.ss_pin_set(p_person text, p_pin text)
-returns text language plpgsql security definer set search_path = public, extensions as $$
-begin
-  if p_pin is null or p_pin !~ '^[0-9]{4,8}$' then return 'invalid'; end if;
-  update ss_people set pin_hash = crypt(p_pin, gen_salt('bf')) where id = p_person and pin_hash is null;
-  if found then return 'ok'; end if;
-  return 'bad';
-end $$;
-
--- With the right PIN, returns this person's own wish list and, once names are drawn,
--- the person they are buying for along with that person's wish list.
-create or replace function public.ss_login(p_person text, p_pin text)
+-- Opens one person's page: their own wish list and, once names are drawn, the person they
+-- are buying for along with that person's wish list. There is no PIN: the app asks people
+-- to open only their own name, and matches are only ever sent one person at a time.
+create or replace function public.ss_open(p_person text)
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare v text := ss__person(p_person, p_pin); v_me ss_people; v_to ss_people;
+declare v_me ss_people; v_to ss_people;
 begin
-  if v <> 'ok' then return jsonb_build_object('status', v); end if;
   select * into v_me from ss_people where id = p_person;
+  if v_me.id is null then return jsonb_build_object('status', 'bad'); end if;
   select * into v_to from ss_people where id = v_me.gives_to;
   return jsonb_build_object('status', 'ok',
     'me', jsonb_build_object('wish_note', v_me.wish_note, 'ready', v_me.ready, 'wishes', ss__wishes(p_person)),
@@ -120,21 +111,20 @@ begin
       jsonb_build_object('id', v_to.id, 'name', v_to.name, 'wish_note', v_to.wish_note, 'wishes', ss__wishes(v_to.id)) end);
 end $$;
 
-create or replace function public.ss_me_save(p_person text, p_pin text, p_note text, p_ready boolean)
+create or replace function public.ss_me_save(p_person text, p_note text, p_ready boolean)
 returns text language plpgsql security definer set search_path = public as $$
-declare v text := ss__person(p_person, p_pin);
 begin
-  if v <> 'ok' then return v; end if;
   update ss_people set wish_note = nullif(left(btrim(coalesce(p_note, '')), 500), ''), ready = coalesce(p_ready, ready)
   where id = p_person;
-  return 'ok';
+  if found then return 'ok'; end if;
+  return 'bad';
 end $$;
 
-create or replace function public.ss_wish_save(p_person text, p_pin text, p_wish jsonb)
+create or replace function public.ss_wish_save(p_person text, p_wish jsonb)
 returns text language plpgsql security definer set search_path = public as $$
-declare v text := ss__person(p_person, p_pin); v_id text := p_wish->>'id'; v_owner text;
+declare v_id text := p_wish->>'id'; v_owner text;
 begin
-  if v <> 'ok' then return v; end if;
+  if not exists (select 1 from ss_people where id = p_person) then return 'bad'; end if;
   select person_id into v_owner from ss_wishes where id = v_id;
   if v_owner is not null and v_owner <> p_person then return 'bad'; end if;
   if v_owner is null and (select count(*) from ss_wishes where person_id = p_person) >= 20 then return 'full'; end if;
@@ -145,11 +135,9 @@ begin
 exception when others then return 'invalid';
 end $$;
 
-create or replace function public.ss_wish_delete(p_person text, p_pin text, p_id text)
+create or replace function public.ss_wish_delete(p_person text, p_id text)
 returns text language plpgsql security definer set search_path = public as $$
-declare v text := ss__person(p_person, p_pin);
 begin
-  if v <> 'ok' then return v; end if;
   delete from ss_wishes where id = p_id and person_id = p_person;
   return 'ok';
 end $$;
@@ -262,27 +250,17 @@ begin
   return 'ok';
 end $$;
 
-create or replace function public.ss_admin_reset_pin(p_pass text, p_person text)
-returns text language plpgsql security definer set search_path = public as $$
-declare v text := ss__admin(p_pass);
-begin
-  if v <> 'ok' then return v; end if;
-  update ss_people set pin_hash = null where id = p_person;
-  delete from ss_attempts where key = 'pin:' || p_person;
-  return 'ok';
-end $$;
-
 revoke all on function
-  public.ss__check(text, text, text), public.ss__admin(text), public.ss__person(text, text), public.ss__wishes(text),
-  public.ss_get_state(), public.ss_pin_set(text, text), public.ss_login(text, text),
-  public.ss_me_save(text, text, text, boolean), public.ss_wish_save(text, text, jsonb), public.ss_wish_delete(text, text, text),
+  public.ss__check(text, text, text), public.ss__admin(text), public.ss__wishes(text),
+  public.ss_get_state(), public.ss_open(text),
+  public.ss_me_save(text, text, boolean), public.ss_wish_save(text, jsonb), public.ss_wish_delete(text, text),
   public.ss_admin_init(text), public.ss_admin_get(text), public.ss_admin_save(text, jsonb), public.ss_admin_draw(text),
-  public.ss_admin_reset_draw(text), public.ss_admin_reset_pin(text, text)
+  public.ss_admin_reset_draw(text)
 from public, anon, authenticated;
 
 grant execute on function
-  public.ss_get_state(), public.ss_pin_set(text, text), public.ss_login(text, text),
-  public.ss_me_save(text, text, text, boolean), public.ss_wish_save(text, text, jsonb), public.ss_wish_delete(text, text, text),
+  public.ss_get_state(), public.ss_open(text),
+  public.ss_me_save(text, text, boolean), public.ss_wish_save(text, jsonb), public.ss_wish_delete(text, text),
   public.ss_admin_init(text), public.ss_admin_get(text), public.ss_admin_save(text, jsonb), public.ss_admin_draw(text),
-  public.ss_admin_reset_draw(text), public.ss_admin_reset_pin(text, text)
+  public.ss_admin_reset_draw(text)
 to anon, authenticated;
