@@ -1,0 +1,13 @@
+{
+  "name": "secret-santa",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Draw names for a gift exchange, keep them secret, and share wish lists. No accounts needed.",
+  "license": "MIT",
+  "scripts": {
+    "dev": "node dev-server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
