@@ -22,7 +22,9 @@ http.createServer((req, res) => {
     });
     return;
   }
-  const file = path.join(__dirname, pathname === '/' ? 'index.html' : path.normalize(pathname).replace(/^(\.\.[/\\])+/, ''));
+  // Addresses without a file extension (like /2026-doggos) all show the app, as on Vercel.
+  const wanted = pathname === '/' || !path.extname(pathname) ? 'index.html' : path.normalize(pathname).replace(/^(\.\.[/\\])+/, '');
+  const file = path.join(__dirname, wanted);
   if (!file.startsWith(__dirname) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end('Not found'); }
   res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
   fs.createReadStream(file).pipe(res);

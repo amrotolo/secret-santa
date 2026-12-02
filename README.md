@@ -2,21 +2,23 @@
 
 Draw names for a gift exchange, keep them secret, and let everyone share a wish list with the person buying for them.
 
-Nobody needs an account or a password. You share one link.
+Nobody needs an account or a password. Each group gets its own link, like `yoursite.com/2026-doggos`, and people add themselves.
 
 **[Try the live demo](https://secret-santa-demo-leaningin.vercel.app)**. Changes you make there are saved only in your own browser.
 
-| Who are you? | Your match, hidden | Your match, revealed | Organizer settings |
+| Start a group | Who are you? | Your match, revealed | Organizer settings |
 |---|---|---|---|
-| ![Entry screen](docs/entry.png) | ![Hidden match](docs/hidden.png) | ![Revealed match](docs/revealed.png) | ![Settings screen](docs/settings.png) |
+| ![Start screen](docs/start.png) | ![Entry screen](docs/entry.png) | ![Revealed match](docs/revealed.png) | ![Settings screen](docs/settings.png) |
 
 ## Why I built it
 
-This is the companion to my [Gift List](https://github.com/amrotolo/gift-list) app, which I built with Claude so my family could share Christmas lists without spoiling surprises. A Secret Santa has the same problem in a stricter form: one person usually has to know all the matches. Here, nobody does. The organizer presses a button, and each person finds out only their own match.
+This is the companion to my [Gift List](https://github.com/amrotolo/gift-list) app, which I built with Claude so my family could share Christmas lists without spoiling surprises. A Secret Santa has the same problem in a stricter form: one person usually has to know all the matches. Here, nobody does. The organizer presses a button, and each person finds out only their own match. It started as one exchange for my family and grew into something any group can start with a link.
 
 ## What it does
 
-- **Up to 30 people** in one exchange.
+- **Many groups on one site.** Anyone can start a Secret Santa from the home page. Each one gets its own link and its own organizer passcode.
+- **People add themselves.** Share the link and everyone joins with their name. The organizer can also add people, or turn joining off.
+- **Up to 30 people** in each group.
 - **A secret draw.** The organizer draws names with one button and is never shown the matches.
 - **"Can't be matched with" rules.** Keep couples, or people who already exchange gifts, from drawing each other. Rules apply both ways.
 - **No sign-in.** You pick your name and confirm it's really you. The match stays covered until you tap to reveal it, so nobody sees it over your shoulder.
@@ -55,25 +57,29 @@ Click **Fork** at the top of this page. You now have your own copy under your Gi
 
 4. Click **Deploy**. Vercel gives you a link like `your-project.vercel.app`.
 
-### 4. Set up your exchange
+### 4. Start your first Secret Santa
 
-1. Open your link and tap **Organizer settings (passcode)**.
-2. **Create the organizer passcode straight away.** Whoever opens Settings first gets to set it, so do this before you share the link.
-3. Fill in the name of your exchange, the date and the budget.
-4. Add each person. Tap **Edit** on anyone who shouldn't be matched with someone else and pick who.
-5. Tap **Draw names**, then tap again to confirm.
+1. Open your link. On the home page, type a name for your group, such as "2026 Doggos". The app suggests a link name, such as `2026-doggos`.
+2. Choose an organizer passcode and tap **Create**.
+3. In Settings, add the date, budget and any details, then tap **Save settings**.
 
 ### 5. Share the link
 
-Send the link to everyone. Each person picks their name, confirms it, and taps to reveal who they're buying for. They can add their own wishes at any time, before or after the draw.
+Send your group's link to everyone. Each person taps **Join**, types their name and adds a few wishes. If someone can't join themselves, you can add them in Settings.
+
+### 6. Draw names
+
+When everyone is in, open **Organizer settings**. Tap **Edit** on anyone who shouldn't be matched with someone else, then tap **Draw names** and tap again to confirm. Joining closes once names are drawn.
+
+Everyone then opens the same link, taps their name, confirms it, and taps to reveal who they're buying for.
 
 ## Running it each year
 
-Open Settings, tap **Reset the draw**, update the date and the people, and draw again. Wish lists are kept for anyone who stays in the group.
+Start a new group with a new link (for example `2027-doggos`), or open the old group's Settings, tap **Reset the draw**, update the date and the people, and draw again. Wish lists are kept for anyone who stays in the group.
 
 ## Demo mode
 
-If `SUPABASE_URL` and `SUPABASE_ANON_KEY` aren't set, or `DEMO_MODE` is set to `1`, the app runs in demo mode: it loads a sample group with names already drawn, and every change is saved only in that visitor's browser. A "Reset" link restores the sample. The demo organizer passcode is `1234`.
+If `SUPABASE_URL` and `SUPABASE_ANON_KEY` aren't set, or `DEMO_MODE` is set to `1`, the app runs in demo mode: it offers a sample group with names already drawn, and visitors can also create their own groups. Every change is saved only in that visitor's browser. A "Reset" link restores the sample. The sample group's organizer passcode is `1234`.
 
 ## Try it on your own computer
 
@@ -91,7 +97,9 @@ This app is built for people who trust each other, like a family or a group of f
 
 - **Opening a name is on the honor system.** Anyone with the link can tap any name. Before a page opens, the app asks "Are you Alex?" and warns that opening someone else's page spoils a surprise. There is no PIN or password.
 - **Nobody is shown the full list of matches.** The draw happens inside the database, and a match is only ever sent one person at a time, when that person's page is opened. The organizer's settings never show who has whom.
-- **The organizer passcode is protected.** It is stored hashed, and five wrong tries locks it for 15 minutes. Only the organizer can add people, change the rules or redraw.
+- **The organizer passcode is protected.** It is stored hashed, and five wrong tries locks it for 15 minutes. Only the organizer can remove people, change the rules or redraw.
+- **Anyone with a group's link can join it** until names are drawn, unless the organizer turns joining off.
+- **Anyone who finds your site can start a group.** Groups are separate from each other, and the site holds up to 500.
 - **Wish lists follow the same rule as matches.** A wish list is sent only to its owner's page and to their Secret Santa's page.
 - **No personal data is required.** The app stores first names and wishes. It never asks for an email address or phone number.
 
@@ -107,12 +115,12 @@ styles.css          the look (shared with Gift List)
 app.js              all the screens, plus the demo and live data stores
 api/config.js       tells the page whether to run in demo or live mode
 supabase/schema.sql the database tables and the functions that guard them
+vercel.json         sends every group link (like /2026-doggos) to the app
 dev-server.js       a tiny local server for trying it on your computer
 ```
 
 ## Ideas for later
 
-- More than one exchange per site
 - A reminder a few days before the exchange
 - Let people mark a wish as "bought" so their Santa can keep track
 - An optional reveal of every match after the exchange date
