@@ -4,7 +4,7 @@ Draw names for a gift exchange, keep them secret, and let everyone share a wish 
 
 Nobody needs an account. You share one link, and each person sets a PIN.
 
-**[Try the live demo](https://secret-santa-demo.vercel.app)**. Changes you make there are saved only in your own browser.
+**[Try the live demo](https://secret-santa-demo-leaningin.vercel.app)**. Changes you make there are saved only in your own browser.
 
 | Who are you? | Your match, hidden | Your match, revealed | Organizer settings |
 |---|---|---|---|
